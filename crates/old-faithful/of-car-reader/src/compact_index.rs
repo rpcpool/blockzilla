@@ -317,13 +317,14 @@ impl CompactIndexFile {
 #[inline]
 pub fn bucket_hash(key: &[u8], num_buckets: u32) -> u32 {
     debug_assert!(num_buckets > 0);
-    let hash = xxh64(key, 0);
     let buckets = num_buckets as u64;
-    let mut bucket = hash % buckets;
-    if ((hash - bucket) / buckets) < bucket {
-        bucket = hash_uint64(bucket);
+    // Rejection sampling, as in Old Faithful's compactindexsized: r is 2^64 mod n.
+    let reject_below = buckets.wrapping_neg() % buckets;
+    let mut hash = xxh64(key, 0);
+    while hash < reject_below {
+        hash = hash_uint64(hash);
     }
-    (bucket % buckets) as u32
+    (hash % buckets) as u32
 }
 
 #[inline]
@@ -427,6 +428,42 @@ pub fn decode_offset_and_size(bytes: &[u8]) -> CompactIndexResult<(u64, u32)> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    // Expected buckets come from Old Faithful's compactindexsized Header.BucketHash.
+    #[test]
+    fn bucket_hash_matches_old_faithful() {
+        let cases: &[(u64, u32, u32)] = &[
+            (0, 1, 0),
+            (432000000, 1, 0),
+            (0, 7, 3),
+            (1, 7, 4),
+            (123456789, 7, 2),
+            (250000000, 7, 0),
+            (432000000, 7, 4),
+            (0, 1000, 579),
+            (1, 1000, 269),
+            (123456789, 1000, 189),
+            (250000000, 1000, 14),
+            (432000000, 1000, 699),
+            (0, 1048576, 727995),
+            (1, 1048576, 301461),
+            (123456789, 1048576, 524365),
+            (250000000, 1048576, 696358),
+            (432000000, 1048576, 541099),
+            (0, 4294967295, 4288972424),
+            (1, 4294967295, 1104045229),
+            (123456789, 4294967295, 2098473359),
+            (250000000, 4294967295, 4182894484),
+            (432000000, 4294967295, 3596417684),
+        ];
+        for &(slot, buckets, expected) in cases {
+            assert_eq!(
+                bucket_hash(&slot.to_le_bytes(), buckets),
+                expected,
+                "slot {slot}, {buckets} buckets"
+            );
+        }
+    }
 
     #[test]
     fn compact_index_lookup_reads_value() {
