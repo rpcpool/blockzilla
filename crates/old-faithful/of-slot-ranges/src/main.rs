@@ -169,6 +169,7 @@ fn run(cli: Cli) -> Result<()> {
     let allow_archive_root_fallback = cli.blockhash_dir.is_none()
         && cli.archive_v2_dir.is_some()
         && cli.start_epoch == cli.end_epoch;
+    let mut skipped_epochs = Vec::new();
 
     for epoch in cli.start_epoch..=cli.end_epoch {
         let out_path = cli
@@ -331,6 +332,7 @@ fn run(cli: Cli) -> Result<()> {
                         eprintln!("epoch={epoch}: warning: failed to append skip log: {log_err:#}");
                     }
                     previous_epoch_last_blockhash = None;
+                    skipped_epochs.push(epoch);
                     continue;
                 }
                 Err(err) => return Err(err),
@@ -475,6 +477,17 @@ fn run(cli: Cli) -> Result<()> {
         }
 
         eprintln!("epoch={epoch}: done");
+    }
+
+    // Raw-only mode keeps going past a failed epoch, but the run must still fail.
+    if !skipped_epochs.is_empty() {
+        return Err(anyhow!(
+            "raw-only run skipped {} epoch(s) after errors: {skipped_epochs:?}; see {}",
+            skipped_epochs.len(),
+            cli.output_dir
+                .join("slot-range-skipped-epochs.log")
+                .display()
+        ));
     }
 
     Ok(())
